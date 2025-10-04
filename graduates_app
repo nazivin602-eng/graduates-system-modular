@@ -1,0 +1,1138 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+
+from flask import Flask, request, redirect, render_template_string, jsonify
+from flask_sqlalchemy import SQLAlchemy
+from datetime import datetime, date
+import os
+from sqlalchemy import Text
+
+app = Flask(__name__)
+app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///college_graduates.db"
+app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+app.config["DEBUG"] = True
+
+db = SQLAlchemy(app)
+
+#МОДЕЛИ БАЗЫ ДАННЫХ
+
+class Graduate(db.Model):
+    """Выпускник"""
+    __tablename__ = "graduates"
+    
+    id = db.Column(db.Integer, primary_key=True)
+    last_name = db.Column(db.String(120), nullable=False)
+    first_name = db.Column(db.String(120), nullable=False)
+    middle_name = db.Column(db.String(120))
+    birth_date = db.Column(db.Date)
+    gender = db.Column(db.String(10))
+    personal_id_number = db.Column(db.String(50))
+    email = db.Column(db.String(200))
+    phone = db.Column(db.String(50))
+    address = db.Column(db.Text)
+    photo = db.Column(db.String(300))
+    notes = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    def get_full_name(self):
+        parts = [self.last_name, self.first_name, self.middle_name or ""]
+        return " ".join(part for part in parts if part).strip()
+    
+    def get_age(self):
+        if self.birth_date:
+            today = date.today()
+            return today.year - self.birth_date.year - (
+                (today.month, today.day) < (self.birth_date.month, self.birth_date.day)
+            )
+        return None
+    
+    def __repr__(self):
+        return f"<Graduate {self.id}: {self.get_full_name()}>"
+
+class Department(db.Model):
+    """Кафедра"""
+    __tablename__ = "departments"
+    
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(300), nullable=False)
+    head = db.Column(db.String(200))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    def __repr__(self):
+        return f"<Department {self.id}: {self.name}>"
+
+class Program(db.Model):
+    """Программа обучения"""
+    __tablename__ = "programs"
+    
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(50), nullable=False)
+    name = db.Column(db.String(300), nullable=False)
+    department_id = db.Column(db.Integer, db.ForeignKey('departments.id'))
+    qualification = db.Column(db.String(200))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    department = db.relationship('Department', backref='programs')
+    
+    def __repr__(self):
+        return f"<Program {self.id}: {self.name}>"
+
+class StudentRecord(db.Model):
+    """Учебная запись"""
+    __tablename__ = "student_records"
+    
+    id = db.Column(db.Integer, primary_key=True)
+    graduate_id = db.Column(db.Integer, db.ForeignKey('graduates.id'), nullable=False)
+    program_id = db.Column(db.Integer, db.ForeignKey('programs.id'), nullable=False)
+    start_date = db.Column(db.Date)
+    end_date = db.Column(db.Date)
+    form_of_study = db.Column(db.String(50))
+    enrollment_year = db.Column(db.Integer)
+    graduation_year = db.Column(db.Integer)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    graduate = db.relationship('Graduate', backref='student_records')
+    program = db.relationship('Program', backref='student_records')
+    
+    def __repr__(self):
+        return f"<StudentRecord {self.id}: Graduate {self.graduate_id}, Program {self.program_id}>"
+
+class Diploma(db.Model):
+    """Диплом"""
+    __tablename__ = "diplomas"
+    
+    id = db.Column(db.Integer, primary_key=True)
+    student_record_id = db.Column(db.Integer, db.ForeignKey('student_records.id'), nullable=False)
+    diploma_number = db.Column(db.String(100), unique=True)
+    issue_date = db.Column(db.Date)
+    diploma_type = db.Column(db.String(100))
+    qualification = db.Column(db.String(200))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    student_record = db.relationship('StudentRecord', backref=db.backref('diploma', uselist=False))
+    
+    def __repr__(self):
+        return f"<Diploma {self.id}: {self.diploma_number}>"
+
+class Employer(db.Model):
+    """Работодатель"""
+    __tablename__ = "employers"
+    
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(300), nullable=False)
+    industry = db.Column(db.String(200))
+    address = db.Column(db.Text)
+    website = db.Column(db.String(300))
+    contact_person = db.Column(db.String(200))
+    contact_phone = db.Column(db.String(100))
+    email = db.Column(db.String(200))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    def __repr__(self):
+        return f"<Employer {self.id}: {self.name}>"
+
+class Employment(db.Model):
+    """Трудоустройство"""
+    __tablename__ = "employments"
+    
+    id = db.Column(db.Integer, primary_key=True)
+    graduate_id = db.Column(db.Integer, db.ForeignKey('graduates.id'), nullable=False)
+    employer_id = db.Column(db.Integer, db.ForeignKey('employers.id'), nullable=False)
+    position = db.Column(db.String(200), nullable=False)
+    start_date = db.Column(db.Date)
+    end_date = db.Column(db.Date)
+    employment_type = db.Column(db.String(100))
+    status = db.Column(db.String(50), default="Активен")
+    notes = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    graduate = db.relationship('Graduate', backref='employments')
+    employer = db.relationship('Employer', backref='employments')
+    
+    def __repr__(self):
+        return f"<Employment {self.id}: {self.position} at {self.employer_id}>"
+
+class Internship(db.Model):
+    """Практика"""
+    __tablename__ = "internships"
+    
+    id = db.Column(db.Integer, primary_key=True)
+    graduate_id = db.Column(db.Integer, db.ForeignKey('graduates.id'), nullable=False)
+    employer_id = db.Column(db.Integer, db.ForeignKey('employers.id'), nullable=False)
+    start_date = db.Column(db.Date)
+    end_date = db.Column(db.Date)
+    supervisor = db.Column(db.String(200))
+    report_document = db.Column(db.String(300))
+    grade = db.Column(db.String(50))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    graduate = db.relationship('Graduate', backref='internships')
+    employer = db.relationship('Employer', backref='internships')
+    
+    def __repr__(self):
+        return f"<Internship {self.id}: Graduate {self.graduate_id}, Employer {self.employer_id}>"
+
+class Achievement(db.Model):
+    """Достижение"""
+    __tablename__ = "achievements"
+    
+    id = db.Column(db.Integer, primary_key=True)
+    graduate_id = db.Column(db.Integer, db.ForeignKey('graduates.id'), nullable=False)
+    title = db.Column(db.String(300), nullable=False)
+    description = db.Column(db.Text)
+    achievement_date = db.Column(db.Date)
+    type = db.Column(db.String(100))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    graduate = db.relationship('Graduate', backref='achievements')
+    
+    def __repr__(self):
+        return f"<Achievement {self.id}: {self.title}>"
+
+class ContactHistory(db.Model):
+    """История контактов"""
+    __tablename__ = "contact_history"
+    
+    id = db.Column(db.Integer, primary_key=True)
+    graduate_id = db.Column(db.Integer, db.ForeignKey('graduates.id'), nullable=False)
+    contact_date = db.Column(db.DateTime, default=datetime.utcnow)
+    method = db.Column(db.String(100))
+    subject = db.Column(db.String(300))
+    notes = db.Column(db.Text)
+    staff_user_id = db.Column(db.Integer)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    graduate = db.relationship('Graduate', backref='contact_history')
+    
+    def __repr__(self):
+        return f"<ContactHistory {self.id}: {self.method} with {self.graduate_id}>"
+
+#СЕРВИСЫ
+
+class GraduateService:
+    def __init__(self, db_session):
+        self.db = db_session
+    
+    def get_all_graduates(self):
+        return Graduate.query.all()
+    
+    def create_graduate(self, data):
+        birth_date = None
+        if data.get("birth_date"):
+            birth_date = datetime.strptime(data["birth_date"], "%Y-%m-%d").date()
+        
+        graduate = Graduate(
+            last_name=data["last_name"],
+            first_name=data["first_name"],
+            middle_name=data.get("middle_name", ""),
+            birth_date=birth_date,
+            gender=data.get("gender"),
+            personal_id_number=data.get("personal_id_number"),
+            email=data.get("email"),
+            phone=data.get("phone"),
+            address=data.get("address"),
+            notes=data.get("notes")
+        )
+        self.db.session.add(graduate)
+        self.db.session.commit()
+        return graduate
+    
+    def get_statistics(self):
+        total = Graduate.query.count()
+        employed = db.session.query(Employment).filter(Employment.status == "Активен").count()
+        return {
+            "total": total, 
+            "employed": employed,
+            "employment_rate": round((employed / total * 100) if total > 0 else 0, 1)
+        }
+    def search_graduates(self, search_term):
+        if not search_term:
+            return []
+        search_term = f"%{search_term}%"
+        return Graduate.query.filter(
+            (Graduate.last_name.ilike(search_term)) |
+            (Graduate.first_name.ilike(search_term)) |
+            (Graduate.email.ilike(search_term)) |
+            (Graduate.middle_name.ilike(search_term)) |
+            (Graduate.personal_id_number.ilike(search_term))
+        ).all()
+class EmployerService:
+    def __init__(self, db_session):
+        self.db = db_session
+    
+    def get_all_employers(self):
+        return Employer.query.all()
+    def create_employer(self, data):
+        employer = Employer(
+            name=data["name"],
+            industry=data.get("industry", ""),
+            address=data.get("address", ""),
+            website=data.get("website", ""),
+            contact_person=data.get("contact_person", ""),
+            contact_phone=data.get("contact_phone", ""),
+            email=data.get("email", "")
+        )
+        self.db.session.add(employer)
+        self.db.session.commit()
+        return employer
+class EmploymentService:
+    def __init__(self, db_session):
+        self.db = db_session
+    def create_employment(self, data):
+        start_date = None
+        end_date = None
+        if data.get("start_date"):
+            start_date = datetime.strptime(data["start_date"], "%Y-%m-%d").date()
+        if data.get("end_date"):
+            end_date = datetime.strptime(data["end_date"], "%Y-%m-%d").date()
+        employment = Employment(
+            graduate_id=data["graduate_id"],
+            employer_id=data["employer_id"],
+            position=data["position"],
+            start_date=start_date,
+            end_date=end_date,
+            employment_type=data.get("employment_type"),
+            status=data.get("status", "Активен"),
+            notes=data.get("notes")
+        )
+        self.db.session.add(employment)
+        self.db.session.commit()
+        return employment
+# Инициализация сервисов
+graduate_service = GraduateService(db)
+employer_service = EmployerService(db)
+employment_service = EmploymentService(db)
+#HTML ШАБЛОНЫ
+BASE_HTML = """
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{title}</title>
+    <style>
+        * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+        body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                min-height: 100vh; padding: 20px; color: #333; }}
+        .container {{ max-width: 1400px; margin: 0 auto; }}
+        .card {{ background: white; border-radius: 15px; padding: 30px; 
+                margin: 20px 0; box-shadow: 0 10px 30px rgba(0,0,0,0.1); }}
+        .header {{ text-align: center; color: white; margin-bottom: 30px; }}
+        .header h1 {{ font-size: 2.5em; margin-bottom: 10px; text-shadow: 2px 2px 4px rgba(0,0,0,0.3); }}
+        .btn {{ display: inline-block; padding: 12px 25px; margin: 5px; 
+                background: linear-gradient(45deg, #667eea, #764ba2); 
+                color: white; text-decoration: none; border-radius: 25px;
+                border: none; cursor: pointer; font-size: 16px;
+                transition: all 0.3s ease; }}
+        .btn:hover {{ transform: translateY(-2px); box-shadow: 0 5px 15px rgba(0,0,0,0.2); }}
+        .btn-secondary {{ background: linear-gradient(45deg, #11998e, #38ef7d); }}
+        .btn-danger {{ background: linear-gradient(45deg, #ff416c, #ff4b2b); }}
+        .btn-info {{ background: linear-gradient(45deg, #4facfe, #00f2fe); }}
+        .form-group {{ margin: 15px 0; }}
+        label {{ display: block; margin-bottom: 5px; font-weight: bold; color: #555; }}
+        input, select, textarea {{ width: 100%; padding: 12px; border: 2px solid #e1e5e9; 
+                                border-radius: 8px; font-size: 16px; transition: border 0.3s; }}
+        input:focus, select:focus, textarea:focus {{ border-color: #667eea; outline: none; }}
+        .graduate-item {{ padding: 15px; border-left: 4px solid #667eea; 
+                        background: #f8f9fa; margin: 10px 0; border-radius: 8px; }}
+        .status-badge {{ padding: 4px 12px; border-radius: 15px; font-size: 12px; 
+                       font-weight: bold; margin-left: 10px; }}
+        .status-active {{ background: #d4edda; color: #155724; }}
+        .status-employed {{ background: #d1ecf1; color: #0c5460; }}
+        .status-archived {{ background: #f8d7da; color: #721c24; }}
+        .stats-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); 
+                     gap: 20px; margin: 20px 0; }}
+        .stat-card {{ background: linear-gradient(135deg, #667eea, #764ba2); 
+                    color: white; padding: 20px; border-radius: 10px; text-align: center; }}
+        .nav {{ display: flex; justify-content: center; flex-wrap: wrap; margin: 20px 0; }}
+        .success-message {{ background: #d4edda; color: #155724; padding: 15px; border-radius: 8px; margin: 15px 0; }}
+        .tabs {{ display: flex; margin: 20px 0; border-bottom: 2px solid #e1e5e9; }}
+        .tab {{ padding: 10px 20px; cursor: pointer; border-bottom: 3px solid transparent; }}
+        .tab.active {{ border-bottom-color: #667eea; font-weight: bold; }}
+        .tab-content {{ display: none; }}
+        .tab-content.active {{ display: block; }}
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1> АИС "Выпускники Колледжа"</h1>
+            <p>Комплексная система управления выпускниками - Расширенная версия</p>
+        </div>
+        {content}
+    </div>
+    <script>
+        function showTab(tabName) {{
+            document.querySelectorAll('.tab-content').forEach(tab => {{
+                tab.classList.remove('active');
+            }});
+            document.querySelectorAll('.tab').forEach(tab => {{
+                tab.classList.remove('active');
+            }});
+            document.getElementById(tabName + '-tab').classList.add('active');
+            document.getElementById(tabName + '-content').classList.add('active');
+        }}
+    </script>
+</body>
+</html>
+"""
+#МАРШРУТЫ
+@app.route("/")
+def main_page():
+    try:
+        stats = graduate_service.get_statistics()
+        content = f"""
+        <div class="card">
+            <h2> Статистика системы</h2>
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <h3> Всего выпускников</h3>
+                    <p style="font-size: 2em; margin: 10px 0;">{stats['total']}</p>
+                </div>
+                <div class="stat-card">
+                    <h3> Трудоустроено</h3>
+                    <p style="font-size: 2em; margin: 10px 0;">{stats['employed']}</p>
+                </div>
+                <div class="stat-card">
+                    <h3> Уровень трудоустройства</h3>
+                    <p style="font-size: 2em; margin: 10px 0;">{stats['employment_rate']}%</p>
+                </div>
+            </div>
+        </div>
+        <div class="card">
+            <h2> Быстрый старт</h2>
+            <div class="nav">
+                <a href="/init-db" class="btn"> Инициализировать БД</a>
+                <a href="/add-graduate" class="btn"> Добавить выпускника</a>
+                <a href="/add-employer" class="btn"> Добавить работодателя</a>
+            </div>
+        </div>
+        <div class="card">
+            <h2> Основные модули</h2>
+            <div class="nav">
+                <a href="/graduates" class="btn"> Выпускники</a>
+                <a href="/employers" class="btn"> Работодатели</a>
+                <a href="/employment" class="btn"> Трудоустройство</a>
+                <a href="/programs" class="btn"> Программы</a>
+                <a href="/diplomas" class="btn"> Дипломы</a>
+                <a href="/achievements" class="btn"> Достижения</a>
+                <a href="/search" class="btn"> Поиск</a>
+            </div>
+        </div>
+        <div class="card">
+            <h2>ℹ О системе</h2>
+            <p>Расширенная система управления выпускниками с поддержкой:</p>
+            <ul style="margin: 15px 0; padding-left: 20px;">
+                <li><strong>Полный цикл обучения:</strong> программы, кафедры, учебные записи</li>
+                <li><strong>Трудоустройство:</strong> работодатели, позиции, история работы</li>
+                <li><strong>Практика и стажировки:</strong> отслеживание практик и оценок</li>
+                <li><strong>Достижения:</strong> академические и профессиональные успехи</li>
+                <li><strong>История контактов:</strong> полный учет взаимодействий</li>
+                <li><strong>Верификация дипломов:</strong> управление документами об образовании</li>
+            </ul>
+        </div>
+        """
+        return render_template_string(BASE_HTML.format(title="Главная страница", content=content))
+    except Exception as e:
+        error_content = f"""
+        <div class="card">
+            <h2 style="color: red;"> Ошибка базы данных</h2>
+            <p>Обнаружена несовместимость структуры базы данных.</p>
+            <div style="margin-top: 20px;">
+                <a href="/recreate-db" class="btn btn-danger"> Пересоздать базу данных</a>
+            </div>
+        </div>
+        """
+        return render_template_string(BASE_HTML.format(title="Ошибка", content=error_content))
+@app.route("/recreate-db")
+def recreate_database():
+    """Пересоздание базы данных с новой структурой"""
+    try:
+        if os.path.exists("college_graduates.db"):
+            os.remove("college_graduates.db")
+        with app.app_context():
+            db.create_all()
+        return redirect("/init-db")
+    except Exception as e:
+        error_content = f"""
+        <div class="card">
+            <h2 style="color: red;"> Ошибка при пересоздании БД</h2>
+            <p>Не удалось пересоздать базу данных: {str(e)}</p>
+            <div style="margin-top: 20px;">
+                <a href="/" class="btn"> На главную</a>
+            </div>
+        </div>
+        """
+        return render_template_string(BASE_HTML.format(title="Ошибка", content=error_content))
+#ВЫПУСКНИКИ
+@app.route("/graduates")
+def show_graduates():
+    graduates = graduate_service.get_all_graduates()
+    graduates_list = ""
+    for g in graduates:
+        employments = Employment.query.filter_by(graduate_id=g.id, status="Активен").all()
+        employment_status = " Трудоустроен" if employments else " В поиске"
+        graduates_list += f"""
+        <div class="graduate-item">
+            <strong>{g.get_full_name()}</strong>
+            <span class="status-badge {'status-employed' if employments else 'status-active'}">{employment_status}</span>
+            <br>
+            <small> {g.get_age() or 'Не указан'} лет |  {g.email or 'нет email'} |  {g.phone or 'не указан'}</small>
+            <br>
+            <small> {g.address or 'Адрес не указан'}</small>
+            <div style="margin-top: 10px;">
+                <a href="/graduate/{g.id}" class="btn btn-info" style="padding: 5px 10px; font-size: 12px;"> Подробнее</a>
+                <a href="/graduate/{g.id}/employment" class="btn btn-secondary" style="padding: 5px 10px; font-size: 12px;"> Трудоустройство</a>
+            </div>
+        </div>
+        """
+    content = f"""
+    <div class="card">
+        <h2> Список выпускников</h2>
+        {graduates_list if graduates else "<p>Нет выпускников в базе данных</p>"}
+        <div style="margin-top: 20px;">
+            <a href="/add-graduate" class="btn"> Добавить выпускника</a>
+            <a href="/" class="btn"> На главную</a>
+        </div>
+    </div>
+    """
+    return render_template_string(BASE_HTML.format(title="Выпускники", content=content))
+@app.route("/graduate/<int:graduate_id>")
+def graduate_detail(graduate_id):
+    graduate = Graduate.query.get_or_404(graduate_id)
+    employments = Employment.query.filter_by(graduate_id=graduate_id).all()
+    achievements = Achievement.query.filter_by(graduate_id=graduate_id).all()
+    student_records = StudentRecord.query.filter_by(graduate_id=graduate_id).all()
+    employment_list = ""
+    for emp in employments:
+        employment_list += f"""
+        <div class="graduate-item">
+            <strong>{emp.position}</strong> в {emp.employer.name}
+            <span class="status-badge {'status-employed' if emp.status == 'Активен' else 'status-archived'}">{emp.status}</span>
+            <br>
+            <small> {emp.start_date} - {emp.end_date or 'по настоящее время'} |  {emp.employment_type}</small>
+        </div>
+        """
+    achievements_list = ""
+    for ach in achievements:
+        achievements_list += f"""
+        <div class="graduate-item">
+            <strong>{ach.title}</strong>
+            <br>
+            <small> {ach.achievement_date} |  {ach.type}</small>
+            <p>{ach.description}</p>
+        </div>
+        """
+    education_list = ""
+    for record in student_records:
+        diploma_info = ""
+        if record.diploma:
+            diploma_info = f" |  Диплом: {record.diploma.diploma_number}"
+        
+        education_list += f"""
+        <div class="graduate-item">
+            <strong>{record.program.name}</strong>
+            <br>
+            <small> {record.start_date} - {record.end_date or 'по настоящее время'}{diploma_info}</small>
+            <br>
+            <small> {record.program.qualification} |  {record.form_of_study}</small>
+        </div>
+        """
+    content = f"""
+    <div class="card">
+        <h2> {graduate.get_full_name()}</h2>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+            <div>
+                <h3> Основная информация</h3>
+                <p><strong>ФИО:</strong> {graduate.get_full_name()}</p>
+                <p><strong>Дата рождения:</strong> {graduate.birth_date or 'Не указана'}</p>
+                <p><strong>Возраст:</strong> {graduate.get_age() or 'Не указан'} лет</p>
+                <p><strong>Пол:</strong> {graduate.gender or 'Не указан'}</p>
+                <p><strong>Паспорт:</strong> {graduate.personal_id_number or 'Не указан'}</p>
+            </div>
+            <div>
+                <h3> Контакты</h3>
+                <p><strong>Email:</strong> {graduate.email or 'Не указан'}</p>
+                <p><strong>Телефон:</strong> {graduate.phone or 'Не указан'}</p>
+                <p><strong>Адрес:</strong> {graduate.address or 'Не указан'}</p>
+            </div>
+        </div>
+    </div>
+    <div class="card">
+        <h2> Образование</h2>
+        {education_list if student_records else "<p>Нет данных об образовании</p>"}
+    </div>
+    <div class="card">
+        <h2> Трудоустройство</h2>
+        {employment_list if employments else "<p>Нет данных о трудоустройстве</p>"}
+    </div>
+    <div class="card">
+        <h2> Достижения</h2>
+        {achievements_list if achievements else "<p>Нет данных о достижениях</p>"}
+    </div>
+    <div style="margin-top: 20px;">
+        <a href="/graduates" class="btn"> К списку выпускников</a>
+        <a href="/" class="btn"> На главную</a>
+    </div>
+    """
+    return render_template_string(BASE_HTML.format(title=f"Выпускник {graduate.get_full_name()}", content=content))
+@app.route("/add-graduate", methods=["GET", "POST"])
+def add_graduate():
+    if request.method == "POST":
+        try:
+            graduate_service.create_graduate(request.form)
+            success_message = '<div class="success-message"> Выпускник успешно добавлен!</div>'
+        except Exception as e:
+            success_message = f'<div style="background: #f8d7da; color: #721c24; padding: 15px; border-radius: 8px; margin: 15px 0;"> Ошибка: {str(e)}</div>'
+    else:
+        success_message = ""
+    content = f"""
+    <div class="card">
+        <h2> Добавить выпускника</h2>
+        {success_message}
+        <form method="POST">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+                <div>
+                    <h3>Основная информация</h3>
+                    <div class="form-group">
+                        <label>Фамилия *</label>
+                        <input type="text" name="last_name" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Имя *</label>
+                        <input type="text" name="first_name" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Отчество</label>
+                        <input type="text" name="middle_name">
+                    </div>
+                    <div class="form-group">
+                        <label>Дата рождения</label>
+                        <input type="date" name="birth_date">
+                    </div>
+                    <div class="form-group">
+                        <label>Пол</label>
+                        <select name="gender">
+                            <option value="">Не указан</option>
+                            <option value="Мужской">Мужской</option>
+                            <option value="Женский">Женский</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <h3>Контактная информация</h3>
+                    <div class="form-group">
+                        <label>Паспортные данные</label>
+                        <input type="text" name="personal_id_number" placeholder="Серия и номер">
+                    </div>
+                    <div class="form-group">
+                        <label>Email</label>
+                        <input type="email" name="email">
+                    </div>
+                    <div class="form-group">
+                        <label>Телефон</label>
+                        <input type="text" name="phone">
+                    </div>
+                    <div class="form-group">
+                        <label>Адрес</label>
+                        <textarea name="address" rows="3"></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label>Примечания</label>
+                        <textarea name="notes" rows="3"></textarea>
+                    </div>
+                </div>
+            </div>
+            <button type="submit" class="btn"> Сохранить выпускника</button>
+        </form>
+        <div style="margin-top: 20px;">
+            <a href="/graduates" class="btn"> К списку выпускников</a>
+            <a href="/" class="btn"> На главную</a>
+        </div>
+    </div>
+    """
+    return render_template_string(BASE_HTML.format(title="Добавить выпускника", content=content))
+#РАБОТОДАТЕЛИ
+@app.route("/employers")
+def show_employers():
+    employers = employer_service.get_all_employers()
+    employers_list = ""
+    for emp in employers:
+        active_jobs = Employment.query.filter_by(employer_id=emp.id, status="Активен").count()
+        employers_list += f"""
+        <div class="graduate-item">
+            <strong>{emp.name}</strong>
+            <span class="status-badge status-active"> {active_jobs} сотрудников</span>
+            <br>
+            <small> {emp.industry or 'Отрасль не указана'} |  {emp.contact_person or 'Контакт не указан'}</small>
+            <br>
+            <small> {emp.email or 'Email не указан'} |  {emp.contact_phone or 'Телефон не указан'}</small>
+            <div style="margin-top: 10px;">
+                <a href="/employer/{emp.id}" class="btn btn-info" style="padding: 5px 10px; font-size: 12px;"> Подробнее</a>
+            </div>
+        </div>
+        """
+    content = f"""
+    <div class="card">
+        <h2> Список работодателей</h2>
+        {employers_list if employers else "<p>Нет работодателей в базе данных</p>"}
+        <div style="margin-top: 20px;">
+            <a href="/add-employer" class="btn"> Добавить работодателя</a>
+            <a href="/" class="btn"> На главную</a>
+        </div>
+    </div>
+    """
+    return render_template_string(BASE_HTML.format(title="Работодатели", content=content))
+@app.route("/employer/<int:employer_id>")
+def employer_detail(employer_id):
+    employer = Employer.query.get_or_404(employer_id)
+    employments = Employment.query.filter_by(employer_id=employer_id).all()
+    employment_list = ""
+    for emp in employments:
+        employment_list += f"""
+        <div class="graduate-item">
+            <strong>{emp.graduate.get_full_name()}</strong> - {emp.position}
+            <span class="status-badge {'status-employed' if emp.status == 'Активен' else 'status-archived'}">{emp.status}</span>
+            <br>
+            <small> С {emp.start_date} |  {emp.employment_type}</small>
+        </div>
+        """
+    content = f"""
+    <div class="card">
+        <h2> {employer.name}</h2>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+            <div>
+                <h3> Информация о компании</h3>
+                <p><strong>Отрасль:</strong> {employer.industry or 'Не указана'}</p>
+                <p><strong>Адрес:</strong> {employer.address or 'Не указан'}</p>
+                <p><strong>Вебсайт:</strong> {employer.website or 'Не указан'}</p>
+            </div>
+            <div>
+                <h3> Контактная информация</h3>
+                <p><strong>Контактное лицо:</strong> {employer.contact_person or 'Не указано'}</p>
+                <p><strong>Телефон:</strong> {employer.contact_phone or 'Не указан'}</p>
+                <p><strong>Email:</strong> {employer.email or 'Не указан'}</p>
+            </div>
+        </div>
+    </div>
+    <div class="card">
+        <h2> Сотрудники-выпускники</h2>
+        {employment_list if employments else "<p>Нет сотрудников-выпускников</p>"}
+    </div>
+    <div style="margin-top: 20px;">
+        <a href="/employers" class="btn"> К списку работодателей</a>
+        <a href="/" class="btn"> На главную</a>
+    </div>
+    """
+    return render_template_string(BASE_HTML.format(title=f"Работодатель {employer.name}", content=content))
+@app.route("/add-employer", methods=["GET", "POST"])
+def add_employer():
+    if request.method == "POST":
+        try:
+            employer_service.create_employer(request.form)
+            success_message = '<div class="success-message">Работодатель успешно добавлен!</div>'
+        except Exception as e:
+            success_message = f'<div style="background: #f8d7da; color: #721c24; padding: 15px; border-radius: 8px; margin: 15px 0;"> Ошибка: {str(e)}</div>'
+    else:
+        success_message = ""
+
+    content = f"""
+    <div class="card">
+        <h2> Добавить работодателя</h2>
+        {success_message}
+        <form method="POST">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+                <div>
+                    <h3>Основная информация</h3>
+                    <div class="form-group">
+                        <label>Название компании *</label>
+                        <input type="text" name="name" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Отрасль</label>
+                        <input type="text" name="industry">
+                    </div>
+                    <div class="form-group">
+                        <label>Адрес</label>
+                        <textarea name="address" rows="3"></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label>Вебсайт</label>
+                        <input type="url" name="website">
+                    </div>
+                </div>
+                <div>
+                    <h3>Контактная информация</h3>
+                    <div class="form-group">
+                        <label>Контактное лицо</label>
+                        <input type="text" name="contact_person">
+                    </div>
+                    <div class="form-group">
+                        <label>Телефон</label>
+                        <input type="text" name="contact_phone">
+                    </div>
+                    <div class="form-group">
+                        <label>Email</label>
+                        <input type="email" name="email">
+                    </div>
+                </div>
+            </div>
+            <button type="submit" class="btn"> Сохранить работодателя</button>
+        </form>
+        <div style="margin-top: 20px;">
+            <a href="/employers" class="btn"> К списку работодателей</a>
+            <a href="/" class="btn"> На главную</a>
+        </div>
+    </div>
+    """
+    return render_template_string(BASE_HTML.format(title="Добавить работодателя", content=content))
+#ТРУДОУСТРОЙСТВО
+
+@app.route("/employment")
+def show_employment():
+    employments = Employment.query.filter_by(status="Активен").all()
+    
+    employment_list = ""
+    for emp in employments:
+        employment_list += f"""
+        <div class="graduate-item">
+            <strong>{emp.graduate.get_full_name()}</strong>
+            <br>
+            <small> {emp.employer.name} |  {emp.position} |  С {emp.start_date}</small>
+            <div style="margin-top: 10px;">
+                <a href="/employment/{emp.id}/end" class="btn btn-danger" style="padding: 5px 10px; font-size: 12px;"> Завершить</a>
+            </div>
+        </div>
+        """
+    content = f"""
+    <div class="card">
+        <h2> Активное трудоустройство</h2>
+        {employment_list if employments else "<p>Нет активных трудоустройств</p>"}
+        <div style="margin-top: 20px;">
+            <a href="/add-employment" class="btn"> Добавить трудоустройство</a>
+            <a href="/" class="btn"> На главную</a>
+        </div>
+    </div>
+    """
+    return render_template_string(BASE_HTML.format(title="Трудоустройство", content=content))
+@app.route("/add-employment", methods=["GET", "POST"])
+def add_employment():
+    if request.method == "POST":
+        try:
+            employment_service.create_employment(request.form)
+            success_message = '<div class="success-message"> Трудоустройство успешно добавлено!</div>'
+        except Exception as e:
+            success_message = f'<div style="background: #f8d7da; color: #721c24; padding: 15px; border-radius: 8px; margin: 15px 0;"> Ошибка: {str(e)}</div>'
+    else:
+        success_message = ""
+    graduates = Graduate.query.all()
+    employers = Employer.query.all()
+    graduate_options = "".join([f'<option value="{g.id}">{g.get_full_name()}</option>' for g in graduates])
+    employer_options = "".join([f'<option value="{e.id}">{e.name}</option>' for e in employers])
+    content = f"""
+    <div class="card">
+        <h2> Добавить трудоустройство</h2>
+        {success_message}
+        <form method="POST">
+            <div class="form-group">
+                <label>Выпускник *</label>
+                <select name="graduate_id" required>
+                    <option value="">Выберите выпускника</option>
+                    {graduate_options}
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Работодатель *</label>
+                <select name="employer_id" required>
+                    <option value="">Выберите работодателя</option>
+                    {employer_options}
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Должность *</label>
+                <input type="text" name="position" required>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+                <div class="form-group">
+                    <label>Дата начала</label>
+                    <input type="date" name="start_date">
+                </div>
+                <div class="form-group">
+                    <label>Дата окончания</label>
+                    <input type="date" name="end_date">
+                </div>
+            </div>
+            <div class="form-group">
+                <label>Тип занятости</label>
+                <select name="employment_type">
+                    <option value="Полная">Полная занятость</option>
+                    <option value="Частичная">Частичная занятость</option>
+                    <option value="Проектная">Проектная работа</option>
+                    <option value="Удаленная">Удаленная работа</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Примечания</label>
+                <textarea name="notes" rows="3"></textarea>
+            </div>
+            <button type="submit" class="btn"> Сохранить трудоустройство</button>
+        </form>
+        <div style="margin-top: 20px;">
+            <a href="/employment" class="btn"> К трудоустройству</a>
+            <a href="/" class="btn"> На главную</a>
+        </div>
+    </div>
+    """
+    return render_template_string(BASE_HTML.format(title="Добавить трудоустройство", content=content))
+@app.route("/employment/<int:employment_id>/end")
+def end_employment(employment_id):
+    employment = Employment.query.get_or_404(employment_id)
+    employment.status = "Завершено"
+    employment.end_date = date.today()
+    db.session.commit()
+    return redirect("/employment")
+#ПОИСК
+@app.route("/search", methods=["GET", "POST"])
+def search_graduates():
+    results = []
+    query = ""
+    if request.method == "POST":
+        query = request.form.get("q", "").strip()
+        if query:
+            results = graduate_service.search_graduates(query)
+    results_html = ""
+    if results:
+        results_html = "<h3> Результаты поиска:</h3>"
+        for g in results:
+            employments = Employment.query.filter_by(graduate_id=g.id, status="Активен").all()
+            employment_status = " Трудоустроен" if employments else " В поиске"
+            results_html += f"""
+            <div class="graduate-item">
+                <strong>{g.get_full_name()}</strong>
+                <span class="status-badge {'status-employed' if employments else 'status-active'}">{employment_status}</span>
+                <br>
+                <small> {g.email or 'нет email'} |  {g.phone or 'не указан'} |  {g.get_age() or 'Не указан'} лет</small>
+                <div style="margin-top: 10px;">
+                    <a href="/graduate/{g.id}" class="btn btn-info" style="padding: 5px 10px; font-size: 12px;"> Подробнее</a>
+                </div>
+            </div>
+            """
+        results_html += f"<p>Найдено записей: {len(results)}</p>"
+    elif query:
+        results_html = "<p> Ничего не найдено</p>"
+    content = f"""
+    <div class="card">
+        <h2> Поиск выпускников</h2>
+        <form method="POST">
+            <div class="form-group">
+                <input type="text" name="q" placeholder="Введите ФИО, email, паспортные данные..." value="{query}" 
+                       style="font-size: 18px; padding: 15px;">
+            </div>
+            <button type="submit" class="btn"> Найти</button>
+        </form>
+        {results_html}
+        <div style="margin-top: 20px;">
+            <a href="/" class="btn"> На главную</a>
+        </div>
+    </div>
+    """
+    return render_template_string(BASE_HTML.format(title="Поиск", content=content))
+#ДОПОЛНИТЕЛЬНЫЕ МАРШРУТЫ
+@app.route("/programs")
+def show_programs():
+    programs = Program.query.all()
+    programs_list = ""
+    for prog in programs:
+        student_count = StudentRecord.query.filter_by(program_id=prog.id).count()
+        programs_list += f"""
+        <div class="graduate-item">
+            <strong>{prog.name}</strong> ({prog.code})
+            <span class="status-badge status-active"> {student_count} выпускников</span>
+            <br>
+            <small> {prog.qualification} |  {prog.department.name if prog.department else 'Кафедра не указана'}</small>
+        </div>
+        """
+    content = f"""
+    <div class="card">
+        <h2> Образовательные программы</h2>
+        {programs_list if programs else "<p>Нет программ в базе данных</p>"}
+        <div style="margin-top: 20px;">
+            <a href="/" class="btn"> На главную</a>
+        </div>
+    </div>
+    """
+    return render_template_string(BASE_HTML.format(title="Программы", content=content))
+@app.route("/diplomas")
+def show_diplomas():
+    diplomas = Diploma.query.all()
+    diplomas_list = ""
+    for dip in diplomas:
+        graduate_name = dip.student_record.graduate.get_full_name() if dip.student_record and dip.student_record.graduate else 'Не указан'
+        diplomas_list += f"""
+        <div class="graduate-item">
+            <strong>Диплом №{dip.diploma_number}</strong>
+            <br>
+            <small> {dip.qualification} |  {dip.issue_date} |  {graduate_name}</small>
+        </div>
+        """
+    content = f"""
+    <div class="card">
+        <h2> Выданные дипломы</h2>
+        {diplomas_list if diplomas else "<p>Нет дипломов в базе данных</p>"}
+        <div style="margin-top: 20px;">
+            <a href="/" class="btn"> На главную</a>
+        </div>
+    </div>
+    """
+    return render_template_string(BASE_HTML.format(title="Дипломы", content=content))
+@app.route("/achievements")
+def show_achievements():
+    achievements = Achievement.query.all()
+    achievements_list = ""
+    for ach in achievements:
+        achievements_list += f"""
+        <div class="graduate-item">
+            <strong>{ach.title}</strong>
+            <span class="status-badge status-active"> {ach.type}</span>
+            <br>
+            <small> {ach.graduate.get_full_name()} |  {ach.achievement_date}</small>
+            <p>{ach.description}</p>
+        </div>
+        """
+    content = f"""
+    <div class="card">
+        <h2> Достижения выпускников</h2>
+        {achievements_list if achievements else "<p>Нет достижений в базе данных</p>"}
+        <div style="margin-top: 20px;">
+            <a href="/" class="btn"> На главную</a>
+        </div>
+    </div>
+    """
+    return render_template_string(BASE_HTML.format(title="Достижения", content=content))
+#ИНИЦИАЛИЗАЦИЯ БД
+
+@app.route("/init-db")
+def init_database():
+    """Инициализация базы данных с тестовыми данными"""
+    try:
+        db.drop_all()
+        db.create_all()
+        # Создаем тестовые данные
+        department = Department(name="Информационные технологии", head="Иванов А.С.")
+        db.session.add(department)
+        program = Program(code="09.02.07", name="Разработка программного обеспечения", 
+                         department=department, qualification="Программист")
+        db.session.add(program)
+        graduate1 = Graduate(
+            last_name="Иванов", first_name="Алексей", middle_name="Сергеевич",
+            birth_date=date(1998, 5, 15), gender="Мужской",
+            email="ivanov@gmail.com", phone="+7-999-111-11-11",
+            address="г. Москва, ул. Примерная, д. 1"
+        )
+        db.session.add(graduate1)
+        graduate2 = Graduate(
+            last_name="Петрова", first_name="Мария", middle_name="Ивановна", 
+            birth_date=date(1999, 8, 22), gender="Женский",
+            email="petrova@gmail.com", phone="+7-999-222-22-22",
+            address="г. Москва, ул. Образцовая, д. 2"
+        )
+        db.session.add(graduate2)
+        employer = Employer(
+            name="ООО «ТехноПарк»", industry="IT",
+            contact_person="Ирина Васильева", contact_phone="+7-495-111-11-11",
+            email="hr@technopark.ru", website="https://technopark.ru"
+        )
+        db.session.add(employer)
+        db.session.commit()
+        # Создаем учебные записи
+        student_record1 = StudentRecord(
+            graduate_id=graduate1.id, program_id=program.id,
+            start_date=date(2018, 9, 1), end_date=date(2022, 6, 30),
+            enrollment_year=2018, graduation_year=2022,
+            form_of_study="Очная"
+        )
+        db.session.add(student_record1)
+        db.session.commit()
+        # Создаем диплом
+        diploma = Diploma(
+            student_record_id=student_record1.id,
+            diploma_number="ДПЛ-2022-001",
+            issue_date=date(2022, 7, 15),
+            diploma_type="Диплом о среднем профессиональном образовании",
+            qualification="Программист"
+        )
+        db.session.add(diploma)
+        # Создаем трудоустройство
+        employment = Employment(
+            graduate_id=graduate1.id, employer_id=employer.id,
+            position="Junior Python Developer",
+            start_date=date(2022, 8, 1),
+            employment_type="Полная",
+            status="Активен"
+        )
+        db.session.add(employment)
+        # Создаем достижение
+        achievement = Achievement(
+            graduate_id=graduate1.id,
+            title="Победитель хакатона",
+            description="1 место на городском хакатоне по веб-разработке",
+            achievement_date=date(2021, 11, 15),
+            type="Профессиональное"
+        )
+        db.session.add(achievement)
+        db.session.commit()
+        content = """
+        <div class="card">
+            <h2 style="color: green;"> База данных успешно инициализирована!</h2>
+            <p>Созданы тестовые данные:</p>
+            <ul style="margin: 15px 0; padding-left: 20px;">
+                <li> 2 выпускника с полными данными</li>
+                <li> 1 работодатель</li>
+                <li> 1 образовательная программа</li>
+                <li> 1 диплом</li>
+                <li> 1 активное трудоустройство</li>
+                <li> 1 достижение</li>
+            </ul>
+            <div style="margin-top: 20px;">
+                <a href="/" class="btn"> На главную</a>
+                <a href="/graduates" class="btn"> Посмотреть выпускников</a>
+                <a href="/employment" class="btn"> Управление трудоустройством</a>
+            </div>
+        </div>
+        """
+        return render_template_string(BASE_HTML.format(title="Инициализация БД", content=content))
+    except Exception as e:
+        error_content = f"""
+        <div class="card">
+            <h2 style="color: red;"> Ошибка инициализации БД</h2>
+            <p>{str(e)}</p>
+            <div style="margin-top: 20px;">
+                <a href="/" class="btn"> На главную</a>
+            </div>
+        </div>
+        """
+        return render_template_string(BASE_HTML.format(title="Ошибка", content=error_content))
+if __name__ == "__main__":
+    with app.app_context():
+        db.create_all()
+    print("\n" + "="*60)
+    print(" АИС 'ВЫПУСКНИКИ КОЛЛЕДЖА' - РАСШИРЕННАЯ ВЕРСИЯ")
+    print("="*60)
+    print(" Сервер запущен: http://127.0.0.1:5000")
+    print(" Основные модули:")
+    print("   • / - Главная страница со статистикой")
+    print("   • /graduates - Список выпускников") 
+    print("   • /graduate/<id> - Детальная информация о выпускнике")
+    print("   • /add-graduate - Добавить выпускника")
+    print("   • /employers - Список работодателей")
+    print("   • /add-employer - Добавить работодателя")
+    print("   • /employment - Трудоустройство")
+    print("   • /add-employment - Добавить трудоустройство")
+    print("   • /search - Поиск выпускников")
+    print("   • /programs - Образовательные программы")
+    print("   • /diplomas - Дипломы")
+    print("   • /achievements - Достижения")
+    print("   • /init-db - Инициализация БД (тестовые данные)")
+    print("="*60)
+    app.run(host="127.0.0.1", port=5000, debug=True)
